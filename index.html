@@ -172,6 +172,7 @@
     <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
 <base target="_blank">
 <base target="_blank">
+<base target="_blank">
 </head>
 <body>
     <header class="header">
@@ -1697,9 +1698,10 @@
                     var task = tasks.find(function(t) { return t.name === taskName; });
                     // Use the SAME function as the dashboard for consistency
                     var latestProgress = getLatestLineProgress(col.project.name, col.line);
-                    var val = task && latestProgress[task.id] !== undefined ? latestProgress[task.id] : 0;
+                    var hasTask = !!task;
+                    var val = hasTask && latestProgress[task.id] !== undefined ? latestProgress[task.id] : 0;
                     var total = task ? (task.total || 100) : 100;
-                    var pct = val > 0 ? Math.min(100, Math.round((val / total) * 100)) : 0;
+                    var pct = hasTask ? Math.min(100, Math.round((val / total) * 100)) : 0;
                     var status = task ? getTaskStatusColor(task, val) : { color: 'var(--gray-300)', status: 'nodates' };
 
                     var deadline = '';
@@ -1709,7 +1711,7 @@
                         deadline = '<div style="font-size:0.75rem;color:var(--gray-500);margin-top:0.25rem;font-weight:600;">' + dateStr + '</div>';
                     }
 
-                    var cellContent = val > 0 ? pct + '%' : 'N/A';
+                    var cellContent = hasTask ? pct + '%' : 'N/A';
                     tableHtml += '<td style="text-align:center;padding:0.75rem 0.5rem;color:' + status.color + ';">' +
                         '<div style="font-weight:700;font-size:1rem;">' + cellContent + '</div>' + deadline + '</td>';
                 });
@@ -1720,92 +1722,132 @@
         }
 
         function exportSummaryPDF() {
-            var allReports = getAllReports();
-            var latestValues = {};
-            allReports.forEach(function(r) {
-                var pn = r.project || 'Unknown';
-                var ln = r.line || 'Unknown';
-                if (!latestValues[pn]) latestValues[pn] = {};
-                if (!latestValues[pn][ln]) latestValues[pn][ln] = {};
-                if (r.tasks) {
-                    Object.keys(r.tasks).forEach(function(tid) {
-                        var val = parseInt(r.tasks[tid]) || 0;
-                        if (!latestValues[pn][ln][tid] || val > latestValues[pn][ln][tid])
-                            latestValues[pn][ln][tid] = val;
-                    });
-                }
-            });
-
             var now = new Date();
-            var pdfContent = document.createElement('div');
-            pdfContent.style.cssText = 'font-family:Arial,Helvetica,sans-serif;padding:30px;color:#1f2937;max-width:900px;margin:0 auto;background:#fff;';
 
-            var headerHtml = '<div style="border-bottom:3px solid #128C7E;padding-bottom:15px;margin-bottom:25px;">' +
-                '<h1 style="color:#128C7E;font-size:28px;margin:0 0 5px 0;font-weight:700;">Project Progress Summary</h1>' +
-                '<p style="color:#6b7280;font-size:13px;margin:0;">Generated: ' + now.toLocaleDateString('en-GB') + ' ' + now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) + '</p>' +
+            var pdfContent = document.createElement('div');
+            // A4 landscape: 297mm wide, 210mm tall
+            // Use mm units for precise fitting
+            pdfContent.style.cssText = 'font-family:Arial,Helvetica,sans-serif;padding:8mm;color:#1f2937;background:#fff;box-sizing:border-box;width:281mm;'; // 297 - 8*2 padding
+
+            // Header
+            var headerHtml = '<div style="border-bottom:2px solid #128C7E;padding-bottom:4px;margin-bottom:6px;">' +
+                '<h1 style="color:#128C7E;font-size:14px;margin:0 0 2px 0;font-weight:700;">Project Progress Summary</h1>' +
+                '<p style="color:#6b7280;font-size:8px;margin:0;">Generated: ' + now.toLocaleDateString('en-GB') + ' ' + now.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}) + '</p>' +
                 '</div>';
             pdfContent.innerHTML = headerHtml;
 
+            // Collect columns
+            var columns = [];
             config.projects.forEach(function(p) {
                 var plines = getProjectLines(p.id);
-                if (plines.length === 0) return;
-
-                var section = document.createElement('div');
-                section.style.cssText = 'margin-bottom:30px;';
-
-                var projHeader = '<h2 style="color:#374151;font-size:18px;margin:20px 0 12px 0;padding-bottom:6px;border-bottom:2px solid #25D366;font-weight:700;">' + p.name + '</h2>';
-
-                var tableHtml = '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:10px;">' +
-                    '<thead><tr style="background:#128C7E;color:white;">' +
-                    '<th style="padding:10px 8px;text-align:left;border:1px solid #0d6b63;font-weight:600;">Task</th>';
                 plines.forEach(function(ln) {
-                    tableHtml += '<th style="padding:10px 8px;text-align:center;border:1px solid #0d6b63;font-weight:600;">' + ln + '</th>';
+                    columns.push({ project: p, line: ln, key: p.name + ' - ' + ln });
                 });
-                tableHtml += '</tr></thead><tbody>';
-
-                var tasks = getLineTasks(p.id, plines[0]);
-                var rowCount = 0;
-                tasks.forEach(function(t) {
-                    if (!t.name || t.name === 'New Task' || t.name.trim() === '') return;
-                    var bg = rowCount % 2 === 0 ? '#f9fafb' : '#ffffff';
-                    tableHtml += '<tr style="background:' + bg + ';">' +
-                        '<td style="padding:8px;border:1px solid #d1d5db;font-weight:600;color:#374151;">' + t.name + '</td>';
-                    plines.forEach(function(ln) {
-                        var lineTasks = getLineTasks(p.id, ln);
-                        var task = lineTasks.find(function(lt) { return lt.name === t.name; });
-                        var latestProgress = getLatestLineProgress(p.name, ln);
-                        var val = task && latestProgress[task.id] !== undefined ? latestProgress[task.id] : 0;
-                        var total = task ? (task.total || 100) : 100;
-                        var pct = val > 0 ? Math.min(100, Math.round((val / total) * 100)) : 0;
-
-                        var statusColor = pct >= 100 ? '#10b981' : (pct > 0 ? '#25D366' : '#9ca3af');
-                        var statusText = pct >= 100 ? 'Complete' : (pct > 0 ? pct + '%' : 'N/A');
-                        var barHtml = pct > 0 ? '<div style="width:100%;height:6px;background:#e5e7eb;border-radius:3px;margin-top:4px;overflow:hidden;"><div style="width:' + pct + '%;height:100%;background:' + statusColor + ';border-radius:3px;"></div></div>' : '';
-
-                        var dateStr = '';
-                        if (task && task.end) {
-                            var d = new Date(task.end);
-                            dateStr = '<div style="font-size:10px;color:#9ca3af;margin-top:3px;">Due: ' + d.getDate() + '/' + (d.getMonth()+1) + '/' + d.getFullYear() + '</div>';
-                        }
-
-                        tableHtml += '<td style="padding:8px;border:1px solid #d1d5db;text-align:center;">' +
-                            '<div style="font-weight:700;color:' + statusColor + ';font-size:13px;">' + statusText + '</div>' + barHtml + dateStr + '</td>';
-                    });
-                    tableHtml += '</tr>';
-                    rowCount++;
-                });
-                tableHtml += '</tbody></table>';
-
-                section.innerHTML = projHeader + tableHtml;
-                pdfContent.appendChild(section);
             });
 
+            // Collect all unique task names
+            var rowTasks = [];
+            var seenTaskNames = {};
+            config.projects.forEach(function(p) {
+                var plines = getProjectLines(p.id);
+                plines.forEach(function(ln) {
+                    var tasks = getLineTasks(p.id, ln);
+                    tasks.forEach(function(t) {
+                        if (t.name && t.name !== 'New Task' && t.name.trim() !== '' && !seenTaskNames[t.name]) {
+                            seenTaskNames[t.name] = true;
+                            rowTasks.push(t.name);
+                        }
+                    });
+                });
+            });
+
+            if (columns.length === 0 || rowTasks.length === 0) {
+                showToast('No data to export', 'error');
+                return;
+            }
+
+            // Calculate dimensions in mm
+            var pageWidthMm = 281;  // 297mm - 8mm padding each side
+            var taskColWidthMm = 45;  // Task name column
+            var availWidthMm = pageWidthMm - taskColWidthMm - 2;  // minus task col and borders
+            var colWidthMm = Math.floor((availWidthMm / columns.length) * 10) / 10;  // round to 1 decimal
+
+            // Calculate row height to fit all rows within page height
+            var pageHeightMm = 194;  // 210mm - 8mm padding each side - header
+            var headerRowMm = 35;  // Height for wrapped line name headers
+            var dataRowsMm = pageHeightMm - headerRowMm - 5;  // remaining for data rows
+            var rowHeightMm = Math.floor((dataRowsMm / rowTasks.length) * 10) / 10;
+            if (rowHeightMm < 6) rowHeightMm = 6;
+            if (rowHeightMm > 12) rowHeightMm = 12;
+
+            // Build table
+            var tableHtml = '<table style="width:100%;border-collapse:collapse;font-size:7px;table-layout:fixed;border:1.5px solid #0d6b63;">';
+
+            // Header row
+            tableHtml += '<thead><tr style="background:#128C7E;color:white;">';
+            tableHtml += '<th style="padding:3px 2px;text-align:left;border:1px solid #0d6b63;font-weight:600;width:' + taskColWidthMm + 'mm;height:' + headerRowMm + 'mm;vertical-align:middle;font-size:8px;">Task</th>';
+            columns.forEach(function(col) {
+                tableHtml += '<th style="padding:2px 1px;text-align:center;border:1px solid #0d6b63;font-weight:600;width:' + colWidthMm + 'mm;height:' + headerRowMm + 'mm;vertical-align:middle;word-wrap:break-word;overflow-wrap:break-word;line-height:1.2;font-size:6px;">' + col.key + '</th>';
+            });
+            tableHtml += '</tr></thead><tbody>';
+
+            // Data rows
+            rowTasks.forEach(function(taskName, rowIdx) {
+                var bg = rowIdx % 2 === 0 ? '#f9fafb' : '#ffffff';
+                tableHtml += '<tr style="background:' + bg + ';height:' + rowHeightMm + 'mm;">';
+                tableHtml += '<td style="padding:2px 4px;border:1px solid #d1d5db;font-weight:600;color:#374151;font-size:7px;vertical-align:middle;word-wrap:break-word;overflow-wrap:break-word;line-height:1.1;width:' + taskColWidthMm + 'mm;">' + taskName + '</td>';
+
+                columns.forEach(function(col) {
+                    var tasks = getLineTasks(col.project.id, col.line);
+                    var task = tasks.find(function(t) { return t.name === taskName; });
+                    var latestProgress = getLatestLineProgress(col.project.name, col.line);
+                    var hasTask = !!task;
+                    var val = hasTask && latestProgress[task.id] !== undefined ? latestProgress[task.id] : 0;
+                    var total = task ? (task.total || 100) : 100;
+                    var pct = hasTask ? Math.min(100, Math.round((val / total) * 100)) : 0;
+                    var status = task ? getTaskStatusColor(task, val) : { color: '#9ca3af', status: 'nodates' };
+
+                    var cellContent = hasTask ? pct + '%' : 'N/A';
+
+                    var dueDate = '';
+                    if (task && task.end) {
+                        var d = new Date(task.end);
+                        dueDate = '<div style="font-size:5px;color:#9ca3af;margin-top:0px;line-height:1;">Due: ' + d.getDate() + '/' + (d.getMonth()+1) + '/' + d.getFullYear() + '</div>';
+                    }
+
+                    var barHtml = '';
+                    if (hasTask) {
+                        barHtml = '<div style="width:100%;height:2px;background:#e5e7eb;border-radius:1px;margin-top:1px;overflow:hidden;"><div style="width:' + pct + '%;height:100%;background:' + status.color + ';border-radius:1px;"></div></div>';
+                    }
+
+                    tableHtml += '<td style="padding:1px 1px;border:1px solid #d1d5db;text-align:center;vertical-align:middle;width:' + colWidthMm + 'mm;">' +
+                        '<div style="font-weight:700;color:' + status.color + ';font-size:7px;line-height:1;">' + cellContent + '</div>' + dueDate + barHtml + '</td>';
+                });
+                tableHtml += '</tr>';
+            });
+            tableHtml += '</tbody></table>';
+
+            pdfContent.innerHTML += tableHtml;
+
             var opt = {
-                margin: [0.5, 0.5, 0.5, 0.5],
+                margin: [8, 8, 8, 8],  // top, right, bottom, left in mm
                 filename: 'Project_Summary_' + now.toISOString().split('T')[0] + '.pdf',
-                image: { type: 'jpeg', quality: 0.98 },
-                html2canvas: { scale: 2, useCORS: true },
-                jsPDF: { unit: 'in', format: 'a4', orientation: 'landscape' }
+                image: { type: 'jpeg', quality: 1.0 },
+                html2canvas: { 
+                    scale: 3,
+                    useCORS: true, 
+                    scrollY: 0, 
+                    scrollX: 0,
+                    width: 1123,  // A4 landscape at 96 DPI
+                    height: 794,
+                    logging: false
+                },
+                jsPDF: { 
+                    unit: 'mm', 
+                    format: 'a4',
+                    orientation: 'landscape',
+                    compress: false
+                }
             };
 
             showToast('Generating PDF...', 'success');
